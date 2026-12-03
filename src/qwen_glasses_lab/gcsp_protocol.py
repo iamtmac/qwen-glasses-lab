@@ -50,6 +50,7 @@ class ChannelId(IntEnum):
     MESSAGE = 1
     AUDIO = 2
     TRIVIAL = 3
+    LISTEN_RECORD_RTP = 7
 
 
 class RequestType(IntEnum):
@@ -80,6 +81,7 @@ class NameSpace(IntEnum):
     LONG_RECORD = 22
     GALLERY = 25
     FACTORY_TEST = 28
+    LONG_RECORD_PLUS = 42
 
 
 @dataclass(frozen=True)

@@ -51,12 +51,25 @@ struct BleCommandWhitelist {
         Self.pack(6, 0x02),  // LAN STA 配网连接 (WifiConnectRequest CBOR)
         Self.pack(6, 0x07),  // 查询已保存 Wi-Fi 列表
         Self.pack(6, 0x0A),  // Wi-Fi 状态交互
-        Self.pack(22, 0x01), // 长录音通道状态
+        Self.pack(22, 0x01), // 长录音通道状态 / START 应答
+        Self.pack(22, 0x02), // 长录音 STOP 应答
         Self.pack(22, 0x03), // 长录音状态查询
+        Self.pack(22, 0x07), // 长录音只读拉取
+        Self.pack(22, 0x09), // 长录音单条查询
+        Self.pack(22, 0x0A), // 长录音全部查询
         Self.pack(22, 0x0C), // 长录音导入元数据同步
         Self.pack(25, 0x01), // 图库/WebFS 服务切换
         Self.pack(25, 0x03), // 图库空闲传输状态
         Self.pack(25, 0x05), // 图库缩略图传输控制
+        // ns=42 (0x2A) RECORD_DEVICE_PLUS - 仅只读拉取与事件应答，物理禁止 0x08 删除
+        Self.pack(42, 0x01), // 长录音 Plus START 应答
+        Self.pack(42, 0x02), // 长录音 Plus STOP 应答
+        Self.pack(42, 0x07), // 长录音 Plus 本地拉取 (PULL_LOCAL)
+        Self.pack(42, 0x09), // 长录音 Plus 单条查询
+        Self.pack(42, 0x0A), // 长录音 Plus 全部查询
+        Self.pack(42, 0x0C), // 长录音 Plus 导入清单 (IMPORT_INFO)
+        Self.pack(42, 0x0D), // 长录音 Plus 续传应答
+        Self.pack(42, 0x0E), // 长录音 Plus 挂起应答
     ]
 
     static let blockedNamespaces: Set<UInt8> = [18, 21, 28]
@@ -617,7 +630,7 @@ final class GlassesL2capSession: NSObject, CBCentralManagerDelegate, CBPeriphera
             let hex = frame.raw.map { String(format: "%02X", $0) }.joined()
             var summary = "{\"event\":\"l2cap_rx\",\"bytes\":\(frame.raw.count),\"ch\":\(frame.channelId),\"enc\":\(frame.isEncrypted ? 1 : 0)"
             if let ns = frame.namespace, let cmd = frame.commandId {
-                summary += ",\"ns\":\(ns),\"cmd\":\(cmd),\"rt\":\(frame.reqType ?? 0),\"pt\":\(frame.payloadType ?? 0)"
+                summary += ",\"ns\":\(ns),\"cmd\":\(cmd),\"mid\":\(frame.msgId ?? 0),\"rt\":\(frame.reqType ?? 0),\"pt\":\(frame.payloadType ?? 0)"
             }
             summary += ",\"hex\":\"\(hex)\"}"
             print(summary)
@@ -629,6 +642,10 @@ final class GlassesL2capSession: NSObject, CBCentralManagerDelegate, CBPeriphera
                     let note = ver == 0 ? "glasses_selected_v1_plaintext" : "glasses_selected_v2"
                     print("{\"event\":\"gcsp_ver_neg_rx\",\"version\":\(ver),\"note\":\"\(note)\"}")
                 }
+                continue
+            }
+            if frame.channelId == 7 {
+                // ch=7 (LISTEN_RECORD_RTP) 为二进制音频 RTP 帧，跳过 UTF-8 JSON 探测以保证高吞吐
                 continue
             }
             if frame.namespace == 0 {

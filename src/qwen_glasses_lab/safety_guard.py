@@ -56,14 +56,27 @@ ALLOWED_BLE_COMMANDS: Mapping[Tuple[int, int], str] = {
     (6, 0x02): "LAN STA 局域网 Wi-Fi 连接请求 CBOR (WifiConnectRequest)",
     (6, 0x07): "查询眼镜已保存的 Wi-Fi 历史列表 (WifiRequest)",
     (6, 0x0A): "Wi-Fi 连接状态交互",
-    # LONG_RECORD_NAMESPACE (22) - 仅只读同步/状态确认，禁止删除录音
-    (22, 0x01): "长录音通道状态同步",
+    # LONG_RECORD_NAMESPACE (22 / 0x16) - 仅只读同步/查询/ACK，物理禁止 0x08 删除
+    (22, 0x01): "长录音通道状态同步/START应答",
+    (22, 0x02): "长录音通道STOP应答",
     (22, 0x03): "长录音控制状态查询",
+    (22, 0x07): "长录音只读拉取请求",
+    (22, 0x09): "长录音单条元数据只读查询",
+    (22, 0x0A): "长录音全部元数据只读查询",
     (22, 0x0C): "长录音断点导入元数据同步 (IMPORT_INFO)",
     # GALLERY_NAMESPACE (25) - 相册与 WebFS 服务只读触发
     (25, 0x01): "图库/WebFS 服务就绪切换 ({status:1})",
     (25, 0x03): "图库空闲传输状态交互",
     (25, 0x05): "图库缩略图只读传输控制",
+    # RECORD_DEVICE_PLUS / NAMESPACE_0x2A (42) - 仅只读拉取与事件应答，物理禁止 0x08 删除
+    (42, 0x01): "长录音 Plus START 应答 ({sessionId:1})",
+    (42, 0x02): "长录音 Plus STOP 应答 ({code:0})",
+    (42, 0x07): "长录音 Plus 本地只读拉取 (PULL_LOCAL)",
+    (42, 0x09): "长录音 Plus 单条只读查询 (QUERY)",
+    (42, 0x0A): "长录音 Plus 全部只读查询 (QUERY_ALL)",
+    (42, 0x0C): "长录音 Plus 导入清单元数据同步 (IMPORT_INFO)",
+    (42, 0x0D): "长录音 Plus 续传应答 ({sessionId:1})",
+    (42, 0x0E): "长录音 Plus 挂起应答 ({code:0})",
 }
 
 # WebDAV 严格只读 HTTP 方法白名单

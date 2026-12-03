@@ -11,6 +11,17 @@ from .adb_media_sync import (
     assert_readonly_shell,
     sync_media,
 )
+from .ble_record_sync import (
+    BleRecordSessionAssembler,
+    BleRecordSyncSummary,
+    BleRecordTaskMeta,
+    build_pull_local_frame,
+    build_query_all_frame,
+    build_start_ack_frame,
+    build_stop_ack_frame,
+    parse_import_info_payload,
+    sync_records_via_ble,
+)
 from .btsnoop_parser import (
     L2capSduRecord,
     extract_btsnoop_from_bugreport,
@@ -63,6 +74,19 @@ from .gcsp_protocol import (
     parse_frame_v2,
     parse_manufacturer_ad_data,
 )
+from .opus_decoder import (
+    LibOpusDecoder,
+    LibOpusEncoder,
+    OpusNotAvailableError,
+    RecordPlusAudioChunk,
+    RtpPacket,
+    extract_task_timestamp,
+    is_libopus_available,
+    parse_record_plus_rtp_header,
+    parse_rtp_data,
+    split_opus_packet,
+    truncate_to_ms_timestamp,
+)
 from .safety_guard import (
     ALLOWED_BLE_COMMANDS,
     ALLOWED_READONLY_HTTP_METHODS,
@@ -77,6 +101,7 @@ from .sta_sync_orchestrator import (
     StaSyncSummary,
     StaWakeResult,
     parse_sta_wake_events,
+    resolve_ble_bridge_path,
     sync_via_ble_sta,
     wake_glasses_sta_lan,
 )
@@ -94,6 +119,7 @@ from .webfs_readonly_client import (
     WebFSReadOnlyClient,
     parse_propfind_multistatus,
 )
+from .wifi_credentials import WifiCredentialStore
 
 __all__ = [
     "AIS_NOTIFY_UUID",
@@ -171,5 +197,27 @@ __all__ = [
     "parse_frame_v2",
     "parse_manufacturer_ad_data",
     "parse_propfind_multistatus",
+    "resolve_ble_bridge_path",
     "sync_media",
+    "BleRecordSessionAssembler",
+    "BleRecordSyncSummary",
+    "BleRecordTaskMeta",
+    "build_pull_local_frame",
+    "build_query_all_frame",
+    "build_start_ack_frame",
+    "build_stop_ack_frame",
+    "parse_import_info_payload",
+    "sync_records_via_ble",
+    "LibOpusDecoder",
+    "LibOpusEncoder",
+    "OpusNotAvailableError",
+    "RecordPlusAudioChunk",
+    "RtpPacket",
+    "extract_task_timestamp",
+    "is_libopus_available",
+    "parse_record_plus_rtp_header",
+    "parse_rtp_data",
+    "split_opus_packet",
+    "truncate_to_ms_timestamp",
+    "WifiCredentialStore",
 ]
