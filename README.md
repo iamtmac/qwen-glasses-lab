@@ -1,66 +1,110 @@
-# Qwen AI Glasses Local Sync Kit (`qwen-glasses-lab`)
+# qwen-glasses-lab
 
-面向 **千问 AI 眼镜（Qwen AI Glasses G1）** 的跨平台（macOS 优先）**本地只读互操作开发套件**（MIT License）。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-无需 Root 手机、无需刷机改固件、无需依赖云端接口，即可通过 macOS 原生 `CoreBluetooth` (`LE L2CAP CoC`, `PSM 130`) 引导眼镜接入当前局域网，并通过只读 `WebDAV`（`genie_webfs`）或无线 `ADB` 安全增量同步眼镜中的照片、视频与 16kHz 录音，同时内置可配置的端侧自定义唤醒词触发引擎。
+[![CI](https://github.com/iamtmac/qwen-glasses-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/iamtmac/qwen-glasses-lab/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> - **产品蓝图与演进规划**（去 App 化直连电脑/服务器、第一视角 AI 上下文助手与跨设备控制）：[docs/PRODUCT_BLUEPRINT.md](docs/PRODUCT_BLUEPRINT.md)
-> - **开源使用手册**（配置项说明、编排示例与常见排查）：[docs/OPEN_SOURCE_USER_MANUAL.md](docs/OPEN_SOURCE_USER_MANUAL.md)
+Local read-only interoperability and sync toolkit for **Qwen AI Glasses G1** (macOS-first, MIT License).
 
----
-
-## 核心特性
-
-- **双轨本地只读同步**
-  - **主轨（BLE L2CAP + 局域网 STA WebDAV）**：通过 macOS 原生 Swift 桥接打开 `BLE L2CAP CoC (PSM 130)`，发送白名单 STA 配网指令引导眼镜接入同一局域网并拉起 `genie_webfs`，随后使用 `WebFSReadOnlyClient` 配合 SHA-256 增量游标实现幂等同步。
-  - **辅轨（无线 ADB 只读归档）**：面向存储在手机外置目录的 16kHz 长录音（`final.wav`）与历史相册，提供只读 `ls / stat / find / pull` 增量回流。
-- **Fail-Closed 安全门禁（默认拒绝）**
-  - **BLE 指令白名单（`safety_guard.py`）**：严格拦截固件升级（`OTA = 18`）、关机重启（`SHUTDOWN = 21`）、产测（`FACTORY_TEST = 28`）及一切未列入白名单的控制命令。
-  - **WebDAV / ADB 只读锁**：仅允许 `PROPFIND`、`GET`、`HEAD`、`OPTIONS` 与 `adb pull`，物理阻断 `DELETE`、`PUT`、`MKCOL`、`MOVE`、`POST`、`rm`、`push` 等写删操作，绝不篡改设备原件。
-  - **凭据零落盘**：局域网 Wi-Fi 密码与可选 `bleKey` 仅在单次运行时内存注入，不写入配置文件、日志或同步游标。
-- **0-Token 端侧自定义唤醒词匹配与实时分发引擎**
-  - 支持在转写文本流层配置任意中英文自定义唤醒词列表，长词优先、英文词边界防误触；内置线程安全 `WakeWordDispatcher`（含 3 秒防抖防回声冷却锁、仅唤醒词 0-Token 即刻应答、自定义指令回调路由与可选本机 TTS 播报）。
+`qwen-glasses-lab` lets you pull photos, videos, and 16 kHz mono recordings directly from your own glasses without rooting an Android phone, flashing device firmware, or routing data through cloud APIs. It combines a native macOS `CoreBluetooth` (`LE L2CAP CoC`, `PSM 130`) bridge, GCSP V1/V2 protocol codecs, read-only LAN WebDAV / BLE audio / ADB sync pipelines, and a deterministic client-side wake-word dispatcher.
 
 ---
 
-## 目录结构
+## Architecture & Key Capabilities
+
+### 1. Three Read-Only Local Sync Paths
+
+- **BLE L2CAP + LAN STA WebDAV (`sta_sync_orchestrator.py`, `webfs_readonly_client.py`)**
+  - Uses the native Swift bridge (`swift_bridge/GlassesBleBridge.swift`) to scan for AIS service `0000FEB3-0000-1000-8000-00805F9B34FB` (Alibaba manufacturer CID `0x01A8`) and open `LE L2CAP CoC` on fixed `PSM 130`.
+  - Sends a whitelisted GCSP V1 `SET_WIFI` (`ns=6, cmd=0x02`) CBOR `WifiConnectRequest` so the glasses join your local Wi-Fi network and return their LAN IP and `genie_webfs` port.
+  - Runs `WebFSReadOnlyClient` (`PROPFIND` + streaming `GET`) against `/DCIM/AliCamera` over plain HTTP (`dav`) or a local OpenSSL TLS-PSK tunnel (`davs:8443`), with SHA-256 + ETag incremental deduplication via `SyncCursorStore`.
+  - Includes layered macOS Bluetooth/TCC diagnostics (`parse_sta_wake_events`), automatic signed `.app` bundle resolution (`resolve_ble_bridge_path`), and an opt-in isolated `0600` Wi-Fi credential store (`WifiCredentialStore`).
+- **Phone-Free BLE Long-Recording Sync (`ble_record_sync.py`, `opus_decoder.py`)**
+  - Connects directly to the glasses over L2CAP `PSM 130` (`--session` mode) without an Android phone or ADB.
+  - Implements the `LONG_RECORD_PLUS` (`ns=42 / 0x2A`) and `LONG_RECORD` (`ns=22 / 0x16`) pull state machine (`IMPORT_INFO`, `QUERY_ALL`, `PULL_LOCAL`, `START`/`STOP` acknowledgements).
+  - Reassembles out-of-order `ch=7` (`LISTEN_RECORD_RTP`) packets (`6B RTPData` + `16B RecordPlusRtpHeader`), splits bundled frames (`split_opus_packet`), decodes Opus via system `libopus` (`ctypes`), writes standard 16 kHz / 16-bit PCM `.wav` files, and tracks completed `taskLinkId` entries idempotently.
+- **Wireless ADB Read-Only Archive (`adb_media_sync.py`)**
+  - Companion CLI (`python -m qwen_glasses_lab.adb_media_sync`) for pulling photos, videos, and 16 kHz `final.wav` recordings from the Android app's external storage (`/sdcard/Android/data/com.alibaba.wow/files/{DCIM,ai_record}`).
+  - Uses `SyncCursorStore` (`mtime` + `size` + SHA-256) with `--dry-run`, `--limit`, and `--json` reporting.
+
+### 2. Protocol, Crypto & Packet Inspection
+
+- **`gcsp_protocol.py`**: GCSP V1 (3-byte header with 12-bit PDU length) and GCSP V2 (7-byte `0x7F` header with XOR checksum and CRC16-CCITT), 5-byte `AISCommandHeader`, built-in RFC 8949 CBOR encoder/decoder (including indefinite-length arrays and maps), BLE manufacturer advertisement parser, HMAC-SHA256 local authentication (`0x14`–`0x17`), and HKDF-SHA256 key derivation (`"gma"` AES-128 and `"file_sync"` WebFS TLS-PSK).
+- **`btsnoop_parser.py`**: RFC 1761 `btsnoop_hci.log` parser (plus extraction from `adb bugreport` zip archives) with HCI ACL and LE-CoC K-frame SDU reassembly for `PSM 130` verification.
+
+### 3. Client-Side Custom Wake-Word Engine
+
+- **`wake_word.py` & `config.py`**: Deterministic, zero-token wake-word detection (`detect_wake_word`, `filter_wake_word_commands`) over transcript streams with longest-match-first ordering and ASCII word-boundary checks.
+- **`WakeWordDispatcher`**: Thread-safe runtime loop with configurable debounce/echo cooldown (`cooldown_seconds`, default `3.0` s), immediate ack-only reply when no command follows, pluggable `command_handler` routing with error isolation, and optional non-blocking macOS `/usr/bin/say` TTS playback (`speak_local_tts`).
+- *Hardware boundary*: The glasses' on-chip DSP offline wake word is stored in read-only firmware and is not modified. Custom wake words operate on the host transcript stream.
+
+---
+
+## Fail-Closed Safety Guardrails
+
+All outbound protocol and transfer paths default to deny unless explicitly whitelisted:
+
+- **Dual-Layer BLE Command Whitelist (`safety_guard.py` + `GlassesBleBridge.swift`)**
+  - Both Python frame builders and the Swift bridge enforce the same **28** whitelisted `(namespace, command_id)` pairs.
+  - Explicitly blocks `OTA` (`ns=18`), `SHUTDOWN` (`ns=21`), `FACTORY_TEST` (`ns=28`), high-risk `GMA` OTA/system IDs (`0x22`–`0x26`, `0x2F`, `0x50`–`0x55`), and `DELETE_LOCAL` (`0x08`) on both `ns=22` and `ns=42`. Unlisted commands raise `UnsafeCommandBlockedError` / `BleGuardError`.
+- **WebDAV Read-Only Lock (`webfs_readonly_client.py`)**
+  - Permits only `PROPFIND`, `GET`, `HEAD`, and `OPTIONS`. Any mutating method (`PUT`, `DELETE`, `POST`, `MKCOL`, `MOVE`, `COPY`, `PROPPATCH`, etc.) raises `WriteOperationForbiddenError` before sending a request.
+- **ADB Read-Only Lock (`adb_media_sync.py`)**
+  - Restricts `adb shell` commands to `ls`, `stat`, `find`, `wc`, and `echo`, blocks destructive tokens (`rm`, `mv`, `cp`, `dd`, `mkdir`, `chmod`, `pm`, `reboot`, etc.) and output redirection (`>`, `>>`), and omits any `push` or write API on `AdbClient` (`AdbReadOnlyViolation`).
+- **Credential Isolation (`config.py`, `wifi_credentials.py`)**
+  - `GlassesKitConfig` forces `readonly_enforced = True` and never persists Wi-Fi passwords or `bleKey`.
+  - Wi-Fi passwords are passed in memory per call by default. If you opt in to credential reuse via `WifiCredentialStore`, secrets are isolated in a separate `0600` JSON file and omitted from `summary()`.
+
+---
+
+## Repository Layout
 
 ```text
 qwen-glasses-lab/
-├── README.md                                  # 项目概览与快速上手
-├── LICENSE                                    # MIT 开源协议
-├── pyproject.toml                             # Python 包构建配置
+├── README.md                                  # English overview & quick start
+├── README.zh-CN.md                            # Chinese overview (简体中文)
+├── LICENSE                                    # MIT License
+├── pyproject.toml                             # Python packaging metadata
+├── .github/workflows/ci.yml                   # GitHub Actions CI (Ubuntu matrix + macOS Swift check)
 ├── docs/
-│   ├── PRODUCT_BLUEPRINT.md                   # 产品设计蓝图（去 App 化 AI 上下文助手与跨设备演进规划）
-│   └── OPEN_SOURCE_USER_MANUAL.md             # 开源使用手册（配置项、示例与排错）
+│   ├── OPEN_SOURCE_USER_MANUAL.md             # User manual, config schema & troubleshooting (Chinese)
+│   └── PRODUCT_BLUEPRINT.md                   # Architecture blueprint & roadmap (Chinese)
 ├── src/qwen_glasses_lab/
-│   ├── __init__.py                            # 统一导出入口
-│   ├── config.py                              # 解耦配置模型（JSON + 环境变量）
-│   ├── safety_guard.py                        # BLE 指令白名单 & WebDAV 只读方法锁
-│   ├── gcsp_protocol.py                       # GCSP 帧编解码、CRC16-CCITT、HMAC/HKDF、CBOR
-│   ├── sta_sync_orchestrator.py               # BLE STA 唤醒 + WebDAV 只读同步编排器
-│   ├── webfs_readonly_client.py               # 只读 WebDAV 客户端、TLS-PSK 隧道 & SHA-256 游标
-│   ├── adb_media_sync.py                      # 无线 ADB 只读增量媒体同步器
-│   ├── btsnoop_parser.py                      # Android btsnoop_hci.log 与 LE-CoC K-frame 解析器
-│   └── wake_word.py                           # 0-Token 端侧自定义唤醒词匹配与指令抽取器
+│   ├── __init__.py                            # Public API exports
+│   ├── config.py                              # JSON + environment variable config model
+│   ├── safety_guard.py                        # Fail-closed BLE whitelist & WebDAV read-only lock
+│   ├── gcsp_protocol.py                       # GCSP V1/V2 framing, CRC16-CCITT, CBOR, HMAC/HKDF
+│   ├── sta_sync_orchestrator.py               # BLE STA wake-up + WebDAV incremental sync
+│   ├── webfs_readonly_client.py               # Read-only WebDAV client, TLS-PSK tunnel & cursor store
+│   ├── ble_record_sync.py                     # Phone-free BLE long-recording sync (ns=0x2A / ch=7)
+│   ├── opus_decoder.py                        # RTP/RecordPlus unpacker & native libopus ctypes decoder
+│   ├── wifi_credentials.py                    # Opt-in 0600 multi-SSID Wi-Fi credential store
+│   ├── adb_media_sync.py                      # Wireless ADB read-only archive CLI & client
+│   ├── btsnoop_parser.py                      # Android btsnoop_hci.log & LE-CoC K-frame parser
+│   └── wake_word.py                           # Client-side custom wake-word matcher & dispatcher
 ├── swift_bridge/
-│   ├── GlassesBleBridge.swift                 # macOS CoreBluetooth + L2CAP PSM 130 原生桥接源码
-│   └── Info.plist                             # macOS 蓝牙与局域网权限声明清单
+│   ├── GlassesBleBridge.swift                 # macOS CoreBluetooth + L2CAP PSM 130 bridge
+│   └── Info.plist                             # macOS Bluetooth & Local Network usage descriptions
 └── tests/
-    └── test_protocol_and_guards.py            # 协议编解码、安全门禁、ADB/WebDAV 只读同步单测
+    ├── test_protocol_and_guards.py            # Protocol, crypto, safety guards, WebDAV/ADB & wake-word tests
+    └── test_ble_record_sync.py                # BLE recording assembly, libopus, 0600 store & diagnostics tests
 ```
 
 ---
 
-## 快速开始
+## Installation & Quick Start
 
-### 1. 环境要求
-- macOS 13+（推荐 Apple Silicon）
-- Python `>= 3.10`
-- Xcode Command Line Tools（`swiftc`，用于编译原生蓝牙桥接）
-- 可选：Android Platform-Tools（`adb`，用于辅轨同步）
+### Requirements
 
-### 2. 安装 Python 套件
+- **Python**: `>= 3.10` (runtime dependencies: `cryptography>=41.0.0`, `httpx>=0.25.0`)
+- **macOS host (for live BLE hardware sync)**: macOS 13+ with Xcode Command Line Tools (`xcrun swiftc`)
+- **Optional**: `libopus` for BLE long-recording Opus decoding (`brew install opus` on macOS, `sudo apt-get install libopus0` on Debian/Ubuntu)
+- **Optional**: Android Platform-Tools (`adb`) for the wireless ADB companion sync path
+
+### 1. Install the Python Package
+
 ```bash
 git clone https://github.com/iamtmac/qwen-glasses-lab.git
 cd qwen-glasses-lab
@@ -69,7 +113,8 @@ source .venv/bin/activate
 pip install -e .
 ```
 
-### 3. 编译 macOS 原生蓝牙桥接
+### 2. Build the macOS Native BLE Bridge
+
 ```bash
 cd swift_bridge
 mkdir -p GlassesBLEBridge.app/Contents/MacOS
@@ -80,17 +125,93 @@ cp Info.plist GlassesBLEBridge.app/Contents/Info.plist
 cp GlassesBLEBridge.app/Contents/MacOS/glasses-ble-bridge ./glasses-ble-bridge
 codesign --force --deep --sign - --identifier com.open.qwen-glasses-lab.ble-bridge GlassesBLEBridge.app
 
-# 安全白名单离线自检（不会发起蓝牙扫描）
+# Offline whitelist self-check (does not scan Bluetooth)
 ./glasses-ble-bridge --check-spec
 ```
 
-### 4. 运行离线单元测试
+### 3. Sync Media or Recordings
+
+> **Bluetooth tip**: Make sure the glasses are powered on near your Mac and temporarily toggle Bluetooth off on the paired phone for ~20 seconds (no need to unpair) so the glasses advertise over BLE.
+
+**BLE STA + LAN WebDAV media sync:**
+
+```python
+import getpass
+from pathlib import Path
+from qwen_glasses_lab import GlassesKitConfig, sync_via_ble_sta
+
+cfg = GlassesKitConfig.load(Path("glasses_config.json"))
+wifi_password = getpass.getpass("LAN Wi-Fi password (used in memory only): ")
+
+summary = sync_via_ble_sta(
+    cfg,
+    ssid=cfg.preferred_ssid or "Your-Office-5G",
+    password=wifi_password,
+)
+print("ok:", summary.ok, "downloaded:", len(summary.downloaded), "skipped:", len(summary.skipped))
+```
+
+**Phone-free BLE 16 kHz long-recording sync (requires `libopus`):**
+
+```python
+from pathlib import Path
+from qwen_glasses_lab import GlassesKitConfig, sync_records_via_ble
+
+cfg = GlassesKitConfig.load(Path("glasses_config.json"))
+summary = sync_records_via_ble(cfg, limit=20)
+print("ok:", summary.ok, "wavs:", summary.downloaded, "skipped:", len(summary.skipped))
+```
+
+**Wireless ADB read-only sync (optional fallback):**
+
 ```bash
-PYTHONPATH=src pytest tests/test_protocol_and_guards.py -v
+adb connect <phone-lan-ip>:<wireless-debug-port>
+python -m qwen_glasses_lab.adb_media_sync --dry-run --limit 10
+python -m qwen_glasses_lab.adb_media_sync --limit 20
+```
+
+**Client-side custom wake-word dispatcher:**
+
+```python
+from qwen_glasses_lab import WakeWordConfig, WakeWordDispatcher
+
+cfg = WakeWordConfig(wake_words=["Jarvis", "Assistant"], cooldown_seconds=3.0)
+dispatcher = WakeWordDispatcher(
+    cfg,
+    command_handler=lambda m: f"Handled: {m.command_text}",
+)
+
+print(dispatcher.handle_transcript("Jarvis"))
+print(dispatcher.handle_transcript("Jarvis, summarize the whiteboard photo"))
 ```
 
 ---
 
-## 合规声明
+## Running Tests
 
-本项目基于 [MIT License](LICENSE) 开源，仅供个人对自己合法拥有的硬件设备进行本地数据备份与互操作研究使用。请严格遵守只读边界，切勿用于任何未经授权的第三方设备访问或商业滥用。
+Install `pytest` into your environment and run the offline test suite (no physical glasses required):
+
+```bash
+pip install -e . pytest
+pytest -v
+```
+
+- **24 offline unit tests** cover GCSP V1/V2 codecs, CBOR, HMAC/HKDF derivation, fail-closed BLE/WebDAV/ADB guards, `btsnoop` K-frame reassembly, BLE long-recording session assembly + `libopus` round-trip decoding, `0600` Wi-Fi credential isolation, layered macOS TCC diagnostics, and `WakeWordDispatcher`.
+- **7 optional capture tests** in `tests/test_protocol_and_guards.py` run byte-exact checks against a private `captures/btsnoop_hci.log` (override path with `QWEN_GLASSES_BTSNOOP_LOG`) and skip cleanly when no capture file is present.
+- If `libopus` is not installed, `test_real_libopus_roundtrip_and_ble_record_session_assembly` skips cleanly; install `opus` (`brew install opus` / `libopus0`) to run it.
+
+---
+
+## Documentation
+
+- [User Manual & Configuration Reference (简体中文)](docs/OPEN_SOURCE_USER_MANUAL.md)
+- [Product Blueprint & Roadmap (简体中文)](docs/PRODUCT_BLUEPRINT.md)
+- [Chinese README (简体中文)](README.zh-CN.md)
+
+---
+
+## License & Disclaimer
+
+Released under the [MIT License](LICENSE).
+
+This project is intended solely for personal local backup and interoperability research on hardware you legally own. Respect the read-only boundaries and do not use this toolkit to access third-party devices without authorization.

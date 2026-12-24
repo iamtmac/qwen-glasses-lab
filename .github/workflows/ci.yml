@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python ${{ matrix.python-version }} (Ubuntu)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install native libopus
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopus0
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+
+      - name: Run unit tests
+        run: pytest -v
+
+  macos-bridge:
+    name: macOS Python & Swift BLE Bridge
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install native libopus
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install opus
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+
+      - name: Run unit tests
+        run: pytest -v
+
+      - name: Build and self-check Swift BLE bridge
+        run: |
+          xcrun swiftc -O swift_bridge/GlassesBleBridge.swift \
+            -framework CoreBluetooth -framework CryptoKit -framework Security \
+            -o "$RUNNER_TEMP/glasses-ble-bridge"
+          "$RUNNER_TEMP/glasses-ble-bridge" --check-spec
